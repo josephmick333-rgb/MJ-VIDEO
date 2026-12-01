@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video Club</title>
+    <style>
+        :root {
+            --primary: #007bff;
+            --success: #28a745;
+            --dark: #1a1a1a;
+            --light: #f4f4f9;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--light);
+            margin: 0;
+            padding: 0;
+            color: #333;
+        }
+        header {
+            background-color: var(--dark);
+            color: white;
+            padding: 15px 20px;
+            text-align: center;
+        }
+        header h1 {
+            margin: 0;
+            font-size: 1.3rem;
+        }
+        .container {
+            max-width: 800px;
+            margin: 25px auto;
+            padding: 0 15px;
+        }
+        .empty-state {
+            background: white;
+            border-radius: 10px;
+            padding: 40px 20px;
+            text-align: center;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.06);
+            color: #666;
+        }
+        .video-card {
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+            margin-bottom: 30px;
+            overflow: hidden;
+        }
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            background: #000;
+            min-height: 280px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        video {
+            width: 100%;
+            max-height: 450px;
+            display: block;
+        }
+        .lock-overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0, 0, 0, 0.88);
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 20px;
+            z-index: 10;
+        }
+        .lock-icon {
+            font-size: 40px;
+            margin-bottom: 10px;
+        }
+        .video-info {
+            padding: 20px;
+        }
+        .video-title {
+            margin: 0 0 15px 0;
+            font-size: 1.2rem;
+        }
+        .payment-box {
+            background: #f9f9fb;
+            border: 1px solid #e0e0e0;
+            padding: 15px;
+            border-radius: 8px;
+        }
+        .payment-box input {
+            width: calc(100% - 22px);
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            font-size: 1rem;
+        }
+        .btn-pay {
+            background-color: var(--success);
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            width: 100%;
+            border-radius: 5px;
+            font-size: 1rem;
+            font-weight: bold;
+            cursor: pointer;
+        }
+        .btn-pay:hover {
+            background-color: #218838;
+        }
+        .status-msg {
+            margin-top: 10px;
+            font-size: 0.9rem;
+            font-weight: bold;
+        }
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.75);
+            z-index: 100;
+            align-items: center;
+            justify-content: center;
+        }
+        .modal-content {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            width: 90%;
+            max-width: 450px;
+        }
+        .modal-content input {
+            width: calc(100% - 22px);
+            padding: 10px;
+            margin: 10px 0;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+        }
+        .close-btn {
+            float: right;
+            cursor: pointer;
+            font-size: 22px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>🎬 Video Club</h1>
+</header>
+
+<div class="container" id="video-feed"></div>
+
+<div class="modal" id="adminUploadModal">
+    <div class="modal-content">
+        <span class="close-btn" onclick="closeUploadModal()">&times;</span>
+        <h3>Pakia Video Mpya</h3>
+        <label>Kichwa cha Video:</label>
+        <input type="text" id="videoTitle" placeholder="Mfano: Sehemu ya 1">
+
+        <label>Chagua Video:</label>
+        <input type="file" id="videoFile" accept="video/*">
+
+        <button class="btn-pay" id="uploadBtn" onclick="uploadVideo()">Post Video</button>
+    </div>
+</div>
+
+<script>
+    const ADMIN_PASS = "2004";
+    const DB_NAME = "VideoClubDB";
+    const DB_VERSION = 1;
+
+    let db;
+    let videos = [];
+    // Hifadhi namba zilizolipia kwa kila video: { [videoId]: ["0712345678", ...] }
+    let paidRecords = JSON.parse(localStorage.getItem("paidRecords") || "{}");
+    // Hifadhi video zilizofunguliwa kwenye kifaa hiki kwa sasa
+    let unlockedVideos = JSON.parse(localStorage.getItem("unlockedVideos") || "{}");
+
+    function openDatabase() {
+        return new Promise((resolve, reject) => {
+            const request = indexedDB.open(DB_NAME, DB_VERSION);
+
+            request.onupgradeneeded = (event) => {
+                const database = event.target.result;
+                if (!database.objectStoreNames.contains("videos")) {
+                    database.createObjectStore("videos", { keyPath: "id" });
+                }
+            };
+
+            request.onsuccess = (event) => {
+                db = event.target.result;
+                resolve(db);
+            };
+
+            request.onerror = (event) => {
+                reject(event.target.error);
+            };
+        });
+    }
+
+    function loadVideosFromDB() {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("videos", "readonly");
+            const store = tx.objectStore("videos");
+            const req = store.getAll();
+
+            req.onsuccess = () => {
+                // Panga mpya iwe juu
+                const items = req.result.sort((a, b) => b.id - a.id);
+                resolve(items);
+            };
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function saveVideoToDB(videoItem) {
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("videos", "readwrite");
+            const store = tx.objectStore("videos");
+            const req = store.put(videoItem);
+
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function saveState() {
+        localStorage.setItem("paidRecords", JSON.stringify(paidRecords));
+        localStorage.setItem("unlockedVideos", JSON.stringify(unlockedVideos));
+    }
+
+    function renderVideos() {
+        const feed = document.getElementById('video-feed');
+        feed.innerHTML = '';
+
+        if (videos.length === 0) {
+            feed.innerHTML = `
+                <div class="empty-state">
+                    <h3>Hakuna video iliyopostiwa bado.</h3>
+                    <p>Ingiza namba ya simu kulipia video ikishapostiwa.</p>
+                    <div class="payment-box" style="max-width: 420px; margin: 20px auto 0 auto; text-align: left;">
+                        <label for="empty-input"><strong>Ingiza Namba ya Simu:</strong></label>
+                        <input type="text" id="empty-input" placeholder="Mfano: 0712345678">
+                        <button class="btn-pay" onclick="handleInput('empty-input', 'empty-status', null)">Endelea</button>
+                        <div class="status-msg" id="empty-status"></div>
+                    </div>
+                </div>
+            `;
+            return;
+        }
+
+        videos.forEach((video) => {
+            const isUnlocked = !!unlockedVideos[video.id];
+            const videoURL = URL.createObjectURL(video.blob);
+
+            const card = document.createElement('div');
+            card.className = 'video-card';
+
+            const lockHTML = !isUnlocked ? `
+                <div class="lock-overlay" id="lock-${video.id}">
+                    <div class="lock-icon">🔒</div>
+                    <h3>Video Imefungwa</h3>
+                    <p>Lipia <strong>TZS 1,000</strong> hapo chini ili kufungua na kutazama video hii.</p>
+                </div>
+            ` : '';
+
+            const paymentHTML = !isUnlocked ? `
+                <div class="payment-box" id="paybox-${video.id}">
+                    <label for="phone-${video.id}"><strong>Ingiza Namba ya Simu Kulipia (TZS 1,000):</strong></label>
+                    <input type="text" id="phone-${video.id}" placeholder="Mfano: 0712345678">
+                    <button class="btn-pay" onclick="handleInput('phone-${video.id}', 'status-${video.id}', ${video.id})">Lipia TZS 1,000 Sasa</button>
+                    <div class="status-msg" id="status-${video.id}"></div>
+                </div>
+            ` : `<p style="color: green; font-weight: bold;">✅ Imefunguliwa! Unaweza kutazama kila siku.</p>`;
+
+            card.innerHTML = `
+                <div class="video-wrapper">
+                    ${lockHTML}
+                    <video id="vid-${video.id}" src="${videoURL}" ${isUnlocked ? 'controls' : ''}></video>
+                </div>
+                <div class="video-info">
+                    <h2 class="video-title">${video.title}</h2>
+                    ${paymentHTML}
+                </div>
+            `;
+            feed.appendChild(card);
+        });
+    }
+
+    function handleInput(inputId, statusId, videoId) {
+        const inputEl = document.getElementById(inputId);
+        const value = inputEl.value.trim();
+        const statusDiv = document.getElementById(statusId);
+
+        // Kuingia Admin kwa password 2004
+        if (value === ADMIN_PASS) {
+            inputEl.value = '';
+            statusDiv.innerText = '';
+            openUploadModal();
+            return;
+        }
+
+        if (videoId === null) {
+            statusDiv.style.color = '#555';
+            statusDiv.innerText = 'Hakuna video iliyopostiwa kwa sasa.';
+            return;
+        }
+
+        // Hakiki namba ya simu ya Tanzania
+        if (!/^0[67]\d{8}$/.test(value)) {
+            statusDiv.style.color = 'red';
+            statusDiv.innerText = 'Tafadhali ingiza namba sahihi ya simu (mfano: 0712345678).';
+            return;
+        }
+
+        // Kama namba hii ilishalipia video hii hapo awali
+        const videoPaidNumbers = paidRecords[videoId] || [];
+        if (videoPaidNumbers.includes(value)) {
+            unlockedVideos[videoId] = true;
+            saveState();
+            renderVideos();
+            const vidElement = document.getElementById(`vid-${videoId}`);
+            if (vidElement) vidElement.play();
+            return;
+        }
+
+        statusDiv.style.color = '#007bff';
+        statusDiv.innerText = `Ombi la malipo (TZS 1,000) limetumwa kwenye ${value}. Thibitisha kwenye simu yako...`;
+
+        setTimeout(() => {
+            if (!paidRecords[videoId]) {
+                paidRecords[videoId] = [];
+            }
+            if (!paidRecords[videoId].includes(value)) {
+                paidRecords[videoId].push(value);
+            }
+            unlockedVideos[videoId] = true;
+            saveState();
+
+            renderVideos();
+            const vidElement = document.getElementById(`vid-${videoId}`);
+            if (vidElement) vidElement.play();
+        }, 3000);
+    }
+
+    function openUploadModal() {
+        document.getElementById('adminUploadModal').style.display = 'flex';
+    }
+
+    function closeUploadModal() {
+        document.getElementById('adminUploadModal').style.display = 'none';
+    }
+
+    async function uploadVideo() {
+        const title = document.getElementById('videoTitle').value.trim();
+        const fileInput = document.getElementById('videoFile');
+        const uploadBtn = document.getElementById('uploadBtn');
+
+        if (!title || fileInput.files.length === 0) {
+            alert('Tafadhali weka kichwa cha video na uchague video.');
+            return;
+        }
+
+        const file = fileInput.files[0];
+        uploadBtn.disabled = true;
+        uploadBtn.innerText = "Inahifadhi...";
+
+        try {
+            const newVideo = {
+                id: Date.now(),
+                title: title,
+                blob: file
+            };
+
+            await saveVideoToDB(newVideo);
+            videos = await loadVideosFromDB();
+
+            document.getElementById('videoTitle').value = '';
+            fileInput.value = '';
+            closeUploadModal();
+            renderVideos();
+        } catch (err) {
+            alert("Imeshindikana kuhifadhi video. Jaribu video ndogo zaidi au angalia nafasi ya kivinjari.");
+        } finally {
+            uploadBtn.disabled = false;
+            uploadBtn.innerText = "Post Video";
+        }
+    }
+
+    async function init() {
+        await openDatabase();
+        videos = await loadVideosFromDB();
+        renderVideos();
+    }
+
+    init();
+</script>
+
+</body>
+</html>
